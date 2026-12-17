@@ -219,6 +219,55 @@ local function Collect( )
 	return items, table.concat( guideNames, "|" ) .. "|" .. table.concat( ids, "," )
 end
 
+-- Item objectives of the quests in your quest log (finished or not), by lowercased item name.
+-- The quest API has no item IDs for objectives, only texts like "Gromsblood: 3/10".
+local questObjectives = { }
+
+local function ObjectiveName( text )
+	if type( text ) ~= "string" then return nil end
+	text = string.gsub( text, "%s*%d+%s*/%s*%d+%s*", " " ) -- progress, e.g. "3/10"
+	text = string.gsub( text, ":", " " )
+	text = string.trim( ( string.gsub( text, "%s+", " " ) ) )
+	if text == "" then return nil end
+	return string.lower( text )
+end
+
+local function QuestLogQuestIDs( )
+	local ids = { }
+	if C_QuestLog and C_QuestLog.GetInfo then
+		local index = 1
+		while true do
+			local info = C_QuestLog.GetInfo( index )
+			if not info then break end
+			if not info.isHeader and info.questID and info.questID > 0 then ids[#ids + 1] = info.questID end
+			index = index + 1
+		end
+	elseif GetQuestLogTitle then
+		for index = 1, GetNumQuestLogEntries( ) do
+			local _, _, _, isHeader, _, _, _, questId = GetQuestLogTitle( index )
+			if not isHeader and questId and questId > 0 then ids[#ids + 1] = questId end
+		end
+	end
+	return ids
+end
+
+local function CollectQuestObjectives( )
+	local names = { }
+	if not ( C_QuestLog and C_QuestLog.GetQuestObjectives ) then return names, "" end
+	for _, questId in ipairs( QuestLogQuestIDs( ) ) do
+		for _, objective in ipairs( C_QuestLog.GetQuestObjectives( questId ) or { } ) do
+			if objective.type == "item" then
+				local name = ObjectiveName( objective.text )
+				if name then names[name] = true end
+			end
+		end
+	end
+	local list = { }
+	for name in pairs( names ) do list[#list + 1] = name end
+	table.sort( list )
+	return names, table.concat( list, "," )
+end
+
 local function ItemID( )
 	local obj = ArkInventoryRules.Object
 	if not obj.h or obj.class ~= "item" then return nil end
@@ -247,6 +296,19 @@ function rule.rxpitem( ... )
 	return false
 end
 
+-- questobjective( ) : item is an item objective of a quest in your quest log (also once the
+-- quest is complete, until you turn it in)
+function rule.questobjective( ... )
+	local id = ItemID( )
+	if not id then return false end
+	local name = ( C_Item and C_Item.GetItemNameByID and C_Item.GetItemNameByID( id ) ) or GetItemInfo( id )
+	if not name then
+		local obj = ArkInventoryRules.Object
+		name = obj.info and obj.info.name
+	end
+	return type( name ) == "string" and questObjectives[string.lower( name )] == true
+end
+
 -- recompute after step changes; only redraw the bags when the item list really changed
 local refreshPending = false
 local function Refresh( )
@@ -256,6 +318,9 @@ local function Refresh( )
 		refreshPending = false
 		local items, key = Collect( )
 		guideItems = items
+		local objectives, objectiveKey = CollectQuestObjectives( )
+		questObjectives = objectives
+		key = key .. "#" .. objectiveKey
 		if key ~= guideKey then
 			guideKey = key
 			ArkInventory.ItemCacheClear( )
@@ -279,13 +344,15 @@ end
 local hooked = false
 function rule:OnEnable( )
 	ArkInventoryRules.Register( self, "rxpitem", rule.rxpitem )
+	ArkInventoryRules.Register( self, "questobjective", rule.questobjective )
 	if not hooked then
 		hooked = true
 		C_Timer.NewTicker( 2, CheckState )
 		CheckState( )
-		-- accepting, turning in or abandoning a quest changes which earlier items still count
+		-- accepting, turning in or abandoning a quest changes which earlier items still count,
+		-- and the quest log update covers quest objectives
 		local f = CreateFrame( "Frame" )
-		for _, event in ipairs( { "QUEST_ACCEPTED", "QUEST_TURNED_IN", "QUEST_REMOVED" } ) do
+		for _, event in ipairs( { "QUEST_ACCEPTED", "QUEST_TURNED_IN", "QUEST_REMOVED", "QUEST_LOG_UPDATE" } ) do
 			pcall( f.RegisterEvent, f, event )
 		end
 		f:SetScript( "OnEvent", Refresh )
