@@ -17,7 +17,7 @@ Classic Era and other versions are not supported.
 ## Requirements
 
 - ArkInventory including **ArkInventoryRules** (enabled)
-- RestedXP Guides with a guide loaded
+- RestedXP Guides with a guide loaded (only for `rxpitem()`)
 
 ## Installation
 
